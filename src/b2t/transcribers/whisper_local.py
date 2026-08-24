@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import os
+import ssl
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -51,6 +53,8 @@ class LocalWhisperTranscriber(Transcriber):
         if self._model is not None:
             return self._model
 
+        ensure_urllib_ca_bundle()
+
         try:
             import whisper
         except ImportError as exc:
@@ -60,6 +64,26 @@ class LocalWhisperTranscriber(Transcriber):
             self.device = "cuda" if whisper.torch.cuda.is_available() else "cpu"
         self._model = whisper.load_model(self.model_name, device=self.device)
         return self._model
+
+
+def ensure_urllib_ca_bundle() -> None:
+    """Make urllib (used by whisper's model download) verify TLS.
+
+    python.org's macOS Python ships with an empty OpenSSL CA store, so
+    ``ssl.create_default_context()`` (used by urllib) rejects every chain.
+    Point ``SSL_CERT_FILE`` at certifi's bundle when the default store is
+    missing or unusable.
+    """
+    if os.environ.get("SSL_CERT_FILE") or os.environ.get("SSL_CERT_DIR"):
+        return
+    default_cafile = ssl.get_default_verify_paths().openssl_cafile
+    if default_cafile and os.path.exists(default_cafile):
+        return
+    try:
+        import certifi
+    except ImportError:
+        return
+    os.environ["SSL_CERT_FILE"] = certifi.where()
 
 
 def build_whisper_import_error_message(*, whisper_available: bool | None = None) -> str:
